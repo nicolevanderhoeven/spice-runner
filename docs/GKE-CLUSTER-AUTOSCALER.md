@@ -129,7 +129,7 @@ With verified machine type `e2-medium` (2 vCPU, 4 GiB memory per node):
 - **Maximum pods**: Up to `1,100 pods` (110 max per node × 10 nodes)
 - **Practical pod limit**: `~200-300 pods` (limited by CPU/memory resources)
 
-This aligns perfectly with KEDA's `maxReplicaCount: 200` configuration.
+The game's KEDA `maxReplicaCount` is 10 by default and 30 in talk mode, well inside this limit. A max of 200 does not fit: 200 pods at about 70m CPU need 14 cores, more than the pool can hold alongside the observability stack.
 
 #### Minimum Capacity (1 node)
 - Ensures cluster is always available
