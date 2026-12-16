@@ -18,21 +18,17 @@ spec:
     kind: Deployment
     name: spice-runner
   
-  # Scale from 1 to 10 pods
-  # DEFAULT VALUES:
+  # Scale from 1 to 30 pods
   minReplicaCount: 1            # Keep at least 1 pod running (GCP Ingress requires backends)
-  maxReplicaCount: 30           # Game pods request only ~70m CPU, so 10 pods fit on less than one node
-  # TALK MODE: maxReplicaCount: 30. Never 200: 200 pods x 70m = 14 cores, more than the
-  # 10-node e2-medium pool can hold, so pods would sit Pending. See k8s/keda-scaledobject-talk.yaml.
+  maxReplicaCount: 30           # Never 200: 200 pods x 70m = 14 cores, more than the 10-node e2-medium pool holds
 
   # Polling settings
-  pollingInterval: 5            # Check metrics every 15 seconds
+  pollingInterval: 5            # Check metrics every 5 seconds
   # cooldownPeriod only applies to scale-to-zero. With minReplicaCount 1 it has no
   # effect on scale-down speed; the HPA behavior block below controls that.
   cooldownPeriod: 300
-  # TALK MODE: pollingInterval: 5
 
-  # Scale up immediately, scale down after 2 minutes of calm.
+  # Scale up immediately, scale down after 30 seconds of calm.
   advanced:
     horizontalPodAutoscalerConfig:
       behavior:
@@ -43,7 +39,7 @@ spec:
             value: 100
             periodSeconds: 15
         scaleDown:
-          stabilizationWindowSeconds: 30   # TALK MODE: 30
+          stabilizationWindowSeconds: 30
           policies:
           - type: Pods
             value: 4
@@ -67,10 +63,8 @@ spec:
       # Query total HTTP request rate
       query: |
         sum(rate(nginx_http_requests_total{service="spice-runner-nginx"}[30s])) or vector(0)
-      # DEFAULT VALUES:
-      threshold: '1'            # About 1 pod per 3 req/s: observed player peaks (4.6 req/s) give 2 pods
-      activationThreshold: '0.2'  # Above the ~0.55 req/s background floor (probes, scrapes)
-      # TALK MODE: threshold: '1', activationThreshold: '0.2'
+      threshold: '1'            # About 1 pod per 1 req/s, so a few players scale out visibly
+      activationThreshold: '0.2'  # Scale from 1 on any activity, below the ~0.55 req/s background floor
   
   # ============================================================================
   # Trigger 2: CPU Safety Net (prevent overload)
@@ -78,6 +72,4 @@ spec:
   - type: cpu
     metricType: Utilization     # Use percentage utilization
     metadata:
-      # DEFAULT VALUE:
-      value: '50'               # Scale up if CPU exceeds 70% (allows good utilization)
-      # TALK MODE: value: '50'
+      value: '50'               # Scale up if CPU exceeds 50%

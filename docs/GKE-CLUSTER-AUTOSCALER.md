@@ -395,7 +395,13 @@ The cluster is on the `RAPID` release channel with node auto-upgrade enabled, so
 
 ### Weekly window
 
-Sundays 02:00-06:00 UTC:
+Sundays 02:00-06:00 UTC, chosen as the weekly window outside usual demo times. Applied to the live cluster on 2026-12-16; check with:
+
+```bash
+gcloud container clusters describe spice-runner-cluster --zone us-central1-a --project dev-advocacy-380120 --format='yaml(maintenancePolicy)'
+```
+
+To set it again:
 
 ```bash
 gcloud container clusters update spice-runner-cluster --zone us-central1-a --project dev-advocacy-380120 \
