@@ -1,5 +1,7 @@
 # Observability Stack Autoscaling
 
+> **Update**: the Grafana, Loki, Prometheus and Tempo ScaledObjects have been removed. Grafana runs at a fixed 1 replica (its autoscaler only ever reacted to node-upgrade restarts and left an extra node running), and Loki, Prometheus and Tempo are bound to one PVC each, so they could never scale. The sections below describe the previous setup. After removing the ScaledObjects, run `kubectl -n observability scale deploy/grafana --replicas=1`, because deleting a ScaledObject leaves the current replica count in place.
+
 ## Overview
 
 The observability stack now includes KEDA-based autoscaling and increased resource limits to handle high load during demos and testing.

@@ -4,6 +4,8 @@
 
 This document explains the implementation of **1:1 pod-per-session scaling** for the Spice Runner application. In this configuration, KEDA attempts to maintain approximately **1 pod for every active game session**, creating a dramatic demonstration of Kubernetes autoscaling capabilities.
 
+> **Current setup**: the repo manifest (`k8s/keda-scaledobject.yaml`) now runs the game at 1 to 10 pods, about 1 pod per 3 req/s. The 1:1, 0 to 200 pod values described below are the original design and are no longer applied; use [Talk mode](#talk-mode) for the demo configuration.
+
 > ⚠️ **Note**: This is configured for **demo purposes**. For a static frontend like Spice Runner, 1:1 scaling is not cost-efficient. In production, one pod can easily serve hundreds of concurrent sessions. However, this configuration showcases Kubernetes' scaling capabilities effectively.
 
 ## How It Works
@@ -46,7 +48,7 @@ This document explains the implementation of **1:1 pod-per-session scaling** for
 ┌─────────────────────────────────────────────────────┐
 │           Horizontal Pod Autoscaler                 │
 │  • Scales spice-runner deployment                   │
-│  • Range: 0-200 pods                                │
+│  • Range: 1-10 pods (talk mode: 1-30)               │
 └─────────────────────────────────────────────────────┘
        │
        v
@@ -111,10 +113,12 @@ game.restart() → gameMetrics.setActive() → heartbeat resumes
 **Key Settings**:
 ```yaml
 spec:
-  minReplicaCount: 0              # Scale to zero when no activity
-  maxReplicaCount: 200            # Support up to 200 concurrent sessions
+  minReplicaCount: 1              # GCP Ingress needs at least one backend
+  maxReplicaCount: 30             # Talk mode (default is 10). Never 200: see Talk mode below
   pollingInterval: 5              # Check metrics every 5 seconds
-  cooldownPeriod: 30              # Scale down after 30 seconds of low activity
+  cooldownPeriod: 30              # Only applies to scale-to-zero; has no effect with minReplicaCount 1
+  # Scale-down speed comes from the HPA behavior block in the manifest
+  # (advanced.horizontalPodAutoscalerConfig.behavior.scaleDown.stabilizationWindowSeconds)
   
   triggers:
   - type: prometheus
@@ -286,7 +290,7 @@ watch kubectl get pods -l app=spice-runner -n default
 - t=15s: Pod starts provisioning
 - t=30s: Pod is ready and serving
 - t=60s: Stop playing
-- t=90s: Cooldown period ends
+- t=90s: HPA scale-down stabilization window ends (30s in talk mode, 120s by default; `cooldownPeriod` does not apply with min 1)
 - t=100s: Pod terminates, scale to zero
 
 ### Test 2: Multiple Sessions
@@ -403,7 +407,7 @@ kubectl logs -n keda -l app.kubernetes.io/name=keda-operator | grep "Scaling to 
 - Browser tabs left open (will timeout after 30 minutes max)
 - Background load tests running
 
-**Note**: With the session timeout feature, pods will always scale down within 35 minutes maximum (30min max session + 5min cooldown), even if tabs are never closed.
+**Note**: With the session timeout feature, pods will always scale down within 35 minutes maximum (30min max session + the 2 minute scale-down window), even if tabs are never closed.
 
 ## Production Considerations
 
@@ -426,6 +430,19 @@ This pattern is actually used in production for:
 - **Build Agents**: One pod per CI/CD job
 
 **Framework**: Agones (Kubernetes for game servers) implements this pattern
+
+### Talk Mode
+
+Defaults favour stability: poll 15s, 3 req/s per pod, activation 1, max 10, scale up immediately, scale down after 120s. Before a talk, switch to the demo values:
+
+```bash
+kubectl apply -f k8s/keda-scaledobject-talk.yaml   # poll 5s, 1 req/s per pod, activation 0.2, scale-down 30s, max 30
+kubectl apply -f k8s/keda-scaledobject.yaml        # revert after the talk
+```
+
+Max is 30, not 200. A game pod requests about 70m CPU, so 200 pods need 14 cores, which a 10-node `e2-medium` pool cannot hold: pods would sit Pending and the cluster autoscaler would hit its 10-node cap.
+
+`cooldownPeriod` only governs scale-to-zero. With `minReplicaCount: 1`, how fast pods are removed is set by the HPA `behavior.scaleDown` block, which is why the manifests set it explicitly.
 
 ### Production Alternative
 

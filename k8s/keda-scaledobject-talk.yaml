@@ -1,0 +1,83 @@
+# TALK MODE for the game ScaledObject. Apply shortly before a talk, revert after:
+#   kubectl apply -f k8s/keda-scaledobject-talk.yaml
+#   kubectl apply -f k8s/keda-scaledobject.yaml     # back to the defaults
+# Same object as k8s/keda-scaledobject.yaml, with: poll 5s, threshold 1 req/s per pod,
+# activation 0.2, scale-down stabilization 30s, CPU target 50%, max 30 pods.
+# Do not raise max to 200: 200 pods x 70m = 14 cores, more than the 10-node e2-medium
+# pool holds, so pods would sit Pending.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: spice-runner-keda
+  namespace: default
+  labels:
+    app: spice-runner
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: spice-runner
+  
+  # Scale from 1 to 10 pods
+  # DEFAULT VALUES:
+  minReplicaCount: 1            # Keep at least 1 pod running (GCP Ingress requires backends)
+  maxReplicaCount: 30           # Game pods request only ~70m CPU, so 10 pods fit on less than one node
+  # TALK MODE: maxReplicaCount: 30. Never 200: 200 pods x 70m = 14 cores, more than the
+  # 10-node e2-medium pool can hold, so pods would sit Pending. See k8s/keda-scaledobject-talk.yaml.
+
+  # Polling settings
+  pollingInterval: 5            # Check metrics every 15 seconds
+  # cooldownPeriod only applies to scale-to-zero. With minReplicaCount 1 it has no
+  # effect on scale-down speed; the HPA behavior block below controls that.
+  cooldownPeriod: 300
+  # TALK MODE: pollingInterval: 5
+
+  # Scale up immediately, scale down after 2 minutes of calm.
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleUp:
+          stabilizationWindowSeconds: 0
+          policies:
+          - type: Percent
+            value: 100
+            periodSeconds: 15
+        scaleDown:
+          stabilizationWindowSeconds: 30   # TALK MODE: 30
+          policies:
+          - type: Pods
+            value: 4
+            periodSeconds: 15
+  
+  # Fallback configuration (if metrics are unavailable)
+  fallback:
+    failureThreshold: 3
+    replicas: 1                 # Fallback to 1 replica if metrics fail
+  
+  triggers:
+  # ============================================================================
+  # Trigger 1: HTTP Request Rate
+  # Each active game session generates ~0.5-1 req/s from heartbeats and events
+  # ============================================================================
+  - type: prometheus
+    metricType: AverageValue    # Required for fallback configuration
+    metadata:
+      serverAddress: http://prometheus.observability.svc.cluster.local:9090
+      metricName: http_requests_per_second
+      # Query total HTTP request rate
+      query: |
+        sum(rate(nginx_http_requests_total{service="spice-runner-nginx"}[30s])) or vector(0)
+      # DEFAULT VALUES:
+      threshold: '1'            # About 1 pod per 3 req/s: observed player peaks (4.6 req/s) give 2 pods
+      activationThreshold: '0.2'  # Above the ~0.55 req/s background floor (probes, scrapes)
+      # TALK MODE: threshold: '1', activationThreshold: '0.2'
+  
+  # ============================================================================
+  # Trigger 2: CPU Safety Net (prevent overload)
+  # ============================================================================
+  - type: cpu
+    metricType: Utilization     # Use percentage utilization
+    metadata:
+      # DEFAULT VALUE:
+      value: '50'               # Scale up if CPU exceeds 70% (allows good utilization)
+      # TALK MODE: value: '50'
