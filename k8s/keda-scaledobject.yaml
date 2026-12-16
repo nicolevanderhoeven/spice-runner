@@ -11,17 +11,36 @@ spec:
     kind: Deployment
     name: spice-runner
   
-  # Scale from 1 to 20 pods
-  # PRODUCTION VALUES:
+  # Scale from 1 to 10 pods
+  # DEFAULT VALUES:
   minReplicaCount: 1            # Keep at least 1 pod running (GCP Ingress requires backends)
-  maxReplicaCount: 20           # Maximum 20 pods for production workload
-  # DEMO VALUES (for live demonstrations): minReplicaCount: 1, maxReplicaCount: 200
-  
-  # Polling and cooldown settings  
-  # PRODUCTION VALUES:
-  pollingInterval: 30           # Check metrics every 30 seconds (reduces API load)
-  cooldownPeriod: 300           # Wait 5 minutes before scaling down (prevents flapping)
-  # DEMO VALUES (for live demonstrations): pollingInterval: 5, cooldownPeriod: 30
+  maxReplicaCount: 10           # Game pods request only ~70m CPU, so 10 pods fit on less than one node
+  # TALK MODE: maxReplicaCount: 30. Never 200: 200 pods x 70m = 14 cores, more than the
+  # 10-node e2-medium pool can hold, so pods would sit Pending. See k8s/keda-scaledobject-talk.yaml.
+
+  # Polling settings
+  pollingInterval: 15           # Check metrics every 15 seconds
+  # cooldownPeriod only applies to scale-to-zero. With minReplicaCount 1 it has no
+  # effect on scale-down speed; the HPA behavior block below controls that.
+  cooldownPeriod: 300
+  # TALK MODE: pollingInterval: 5
+
+  # Scale up immediately, scale down after 2 minutes of calm.
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleUp:
+          stabilizationWindowSeconds: 0
+          policies:
+          - type: Percent
+            value: 100
+            periodSeconds: 15
+        scaleDown:
+          stabilizationWindowSeconds: 120   # TALK MODE: 30
+          policies:
+          - type: Pods
+            value: 2
+            periodSeconds: 30
   
   # Fallback configuration (if metrics are unavailable)
   fallback:
@@ -41,10 +60,10 @@ spec:
       # Query total HTTP request rate
       query: |
         sum(rate(nginx_http_requests_total{service="spice-runner-nginx"}[30s])) or vector(0)
-      # PRODUCTION VALUES:
-      threshold: '10'           # Scale 1 pod per 10 req/s (more efficient utilization)
-      activationThreshold: '1'  # Wake from zero at 1 req/s (requires actual traffic)
-      # DEMO VALUES (for live demonstrations): threshold: '1', activationThreshold: '0.2'
+      # DEFAULT VALUES:
+      threshold: '3'            # About 1 pod per 3 req/s: observed player peaks (4.6 req/s) give 2 pods
+      activationThreshold: '1'  # Above the ~0.55 req/s background floor (probes, scrapes)
+      # TALK MODE: threshold: '1', activationThreshold: '0.2'
   
   # ============================================================================
   # Trigger 2: CPU Safety Net (prevent overload)
@@ -52,148 +71,15 @@ spec:
   - type: cpu
     metricType: Utilization     # Use percentage utilization
     metadata:
-      # PRODUCTION VALUE:
+      # DEFAULT VALUE:
       value: '70'               # Scale up if CPU exceeds 70% (allows good utilization)
-      # DEMO VALUE (for live demonstrations): value: '50'
+      # TALK MODE: value: '50'
 
 ---
 # ============================================================================
-# OBSERVABILITY STACK AUTOSCALING
+# OBSERVABILITY STACK: intentionally NOT autoscaled.
+# Grafana runs at a fixed 1 replica (emptyDir state, provisioned config; extra
+# replicas add nothing the demo needs, and its autoscaler reacted to node-upgrade
+# restarts). Loki, Prometheus and Tempo are bound to a single PVC each, so they
+# can never scale beyond 1.
 # ============================================================================
-
-# Grafana ScaledObject - Scale based on CPU and Memory
-apiVersion: keda.sh/v1alpha1
-kind: ScaledObject
-metadata:
-  name: grafana-keda
-  namespace: observability
-  labels:
-    app: grafana
-spec:
-  scaleTargetRef:
-    apiVersion: apps/v1
-    kind: Deployment
-    name: grafana
-  
-  # Scale from 1 to 5 Grafana instances
-  minReplicaCount: 1
-  maxReplicaCount: 5
-  
-  # Polling and cooldown settings
-  pollingInterval: 15           # Check metrics every 15 seconds
-  cooldownPeriod: 300           # Wait 5 minutes before scaling down (Grafana needs stability)
-  
-  triggers:
-  # CPU-based scaling
-  - type: cpu
-    metricType: Utilization
-    metadata:
-      value: '80'               # Scale up when average CPU > 80%
-  
-  # Memory-based scaling
-  - type: memory
-    metricType: Utilization
-    metadata:
-      value: '80'               # Scale up when average memory > 80%
-
----
-# Prometheus ScaledObject - Vertical scaling awareness (can add more triggers later)
-apiVersion: keda.sh/v1alpha1
-kind: ScaledObject
-metadata:
-  name: prometheus-keda
-  namespace: observability
-  labels:
-    app: prometheus
-spec:
-  scaleTargetRef:
-    apiVersion: apps/v1
-    kind: Deployment
-    name: prometheus
-  
-  # Keep at 1 replica (PVC constraint), but KEDA can monitor for alerts
-  minReplicaCount: 1
-  maxReplicaCount: 1
-  
-  pollingInterval: 30
-  cooldownPeriod: 300
-  
-  triggers:
-  # CPU monitoring (won't scale but good for visibility)
-  - type: cpu
-    metricType: Utilization
-    metadata:
-      value: '200'              # Very high threshold since we can't horizontally scale
-  
-  # Memory monitoring
-  - type: memory
-    metricType: Utilization
-    metadata:
-      value: '200'              # Very high threshold since we can't horizontally scale
-
----
-# Loki ScaledObject - Vertical scaling awareness
-apiVersion: keda.sh/v1alpha1
-kind: ScaledObject
-metadata:
-  name: loki-keda
-  namespace: observability
-  labels:
-    app: loki
-spec:
-  scaleTargetRef:
-    apiVersion: apps/v1
-    kind: Deployment
-    name: loki
-  
-  # Keep at 1 replica (PVC constraint)
-  minReplicaCount: 1
-  maxReplicaCount: 1
-  
-  pollingInterval: 30
-  cooldownPeriod: 300
-  
-  triggers:
-  - type: cpu
-    metricType: Utilization
-    metadata:
-      value: '200'              # High threshold - monitoring only
-  
-  - type: memory
-    metricType: Utilization
-    metadata:
-      value: '200'              # High threshold - monitoring only
-
----
-# Tempo ScaledObject - Vertical scaling awareness
-apiVersion: keda.sh/v1alpha1
-kind: ScaledObject
-metadata:
-  name: tempo-keda
-  namespace: observability
-  labels:
-    app: tempo
-spec:
-  scaleTargetRef:
-    apiVersion: apps/v1
-    kind: Deployment
-    name: tempo
-  
-  # Keep at 1 replica (PVC constraint)
-  minReplicaCount: 1
-  maxReplicaCount: 1
-  
-  pollingInterval: 30
-  cooldownPeriod: 300
-  
-  triggers:
-  - type: cpu
-    metricType: Utilization
-    metadata:
-      value: '200'              # High threshold - monitoring only
-  
-  - type: memory
-    metricType: Utilization
-    metadata:
-      value: '200'              # High threshold - monitoring only
-

@@ -160,37 +160,32 @@ The application supports two levels of autoscaling to handle varying workloads e
 KEDA provides horizontal pod autoscaling based on multiple metrics:
 
 - **Min replicas**: 1 (always available, prevents 502 errors)
-- **Max replicas**: 20 (production), 200 (demo)
+- **Max replicas**: 10 (default), 30 (talk mode)
 - **Triggers**: HTTP request rate, CPU utilization, memory utilization
 
 For setup details, refer to the [KEDA testing guide](docs/KEDA-TESTING.md).
 
 #### Production vs Demo Configuration
 
-The KEDA configuration in `k8s/keda-scaledobject.yaml` includes two sets of values:
+The game's KEDA configuration comes in two manifests:
 
-**Production Configuration (Current)**
-- **Purpose**: Cost-effective, stable operation for real-world usage
-- **maxReplicaCount**: `20` - Reasonable limit for actual workload
-- **pollingInterval**: `30s` - Reduces API load on Prometheus
-- **cooldownPeriod**: `300s` (5 min) - Prevents scaling flapping
-- **HTTP threshold**: `10 req/s` - Better pod utilization (fewer, busier pods)
-- **activationThreshold**: `1 req/s` - Requires actual traffic
-- **CPU threshold**: `70%` - Allows good resource utilization
+**Default (`k8s/keda-scaledobject.yaml`)**
+- **maxReplicaCount**: `10`
+- **pollingInterval**: `15s`
+- **HTTP threshold**: `3 req/s` per pod, **activationThreshold**: `1 req/s`
+- **Scale-down**: HPA behavior block, stabilization `120s` (`cooldownPeriod` only governs scale-to-zero)
 
-**Demo Configuration (For Live Demonstrations)**
-- **Purpose**: Highly responsive scaling for visual demonstrations
-- **maxReplicaCount**: `200` - Shows extreme scaling capability
-- **pollingInterval**: `5s` - Very responsive to changes
-- **cooldownPeriod**: `30s` - Fast scale-down for demos
-- **HTTP threshold**: `1 req/s` - Approximates 1 pod per session
-- **activationThreshold**: `0.2 req/s` - Triggers on any activity
-- **CPU threshold**: `50%` - Scales up more aggressively
+**Talk mode (`k8s/keda-scaledobject-talk.yaml`)**
+- **maxReplicaCount**: `30` (never `200`: it does not fit the 10-node e2-medium pool)
+- **pollingInterval**: `5s`
+- **HTTP threshold**: `1 req/s` per pod, **activationThreshold**: `0.2 req/s`
+- **Scale-down**: stabilization `30s`, **CPU threshold**: `50%`
 
-To switch to demo mode, update the values in `k8s/keda-scaledobject.yaml` using the inline comments marked `# DEMO VALUES`, then run:
+Switch to talk mode shortly before a talk, and back afterwards:
 
 ```bash
-kubectl apply -f k8s/keda-scaledobject.yaml
+kubectl apply -f k8s/keda-scaledobject-talk.yaml
+kubectl apply -f k8s/keda-scaledobject.yaml   # back to the defaults
 ```
 
 **Note on Scale-to-Zero**: The configuration keeps `minReplicaCount: 1` to ensure the service is always available. With GCP Ingress, scaling to zero (`minReplicaCount: 0`) causes 502 errors when users visit the site because:

@@ -52,6 +52,8 @@ gcloud container clusters update spice-runner-cluster \
 | **Initial Node Count** | `3` | Starting node count |
 | **Auto Repair** | ✅ Enabled | Automatic node repair |
 | **Auto Upgrade** | ✅ Enabled | Automatic version upgrades |
+| **Release Channel** | `RAPID` | Cluster-level; gets new versions first, so upgrades are frequent |
+| **Maintenance Window** | Sundays 02:00-06:00 UTC | Weekly recurring window (see below) |
 
 ## How Cluster Autoscaling Triggers
 
@@ -127,7 +129,7 @@ With verified machine type `e2-medium` (2 vCPU, 4 GiB memory per node):
 - **Maximum pods**: Up to `1,100 pods` (110 max per node × 10 nodes)
 - **Practical pod limit**: `~200-300 pods` (limited by CPU/memory resources)
 
-This aligns perfectly with KEDA's `maxReplicaCount: 200` configuration.
+The game's KEDA `maxReplicaCount` is 10 by default and 30 in talk mode, well inside this limit. A max of 200 does not fit: 200 pods at about 70m CPU need 14 cores, more than the pool can hold alongside the observability stack.
 
 #### Minimum Capacity (1 node)
 - Ensures cluster is always available
@@ -385,6 +387,49 @@ kubectl get events --sort-by='.lastTimestamp'
 ```bash
 # Force drain a node (use with caution)
 kubectl drain <node-name> --ignore-daemonsets --delete-emptydir-data
+```
+
+## Maintenance Window and Upgrades
+
+The cluster is on the `RAPID` release channel with node auto-upgrade enabled, so node pools are upgraded often (two node-version bumps landed within 6 days in one month). Upgrades restart pods and can trigger scale events and extra nodes, so they are confined to a weekly window and can be blocked before a talk.
+
+### Weekly window
+
+Sundays 02:00-06:00 UTC, chosen as the weekly window outside usual demo times. Applied to the live cluster on 2026-12-16; check with:
+
+```bash
+gcloud container clusters describe spice-runner-cluster --zone us-central1-a --project dev-advocacy-380120 --format='yaml(maintenancePolicy)'
+```
+
+To set it again:
+
+```bash
+gcloud container clusters update spice-runner-cluster --zone us-central1-a --project dev-advocacy-380120 \
+  --maintenance-window-start 2026-12-20T02:00:00Z \
+  --maintenance-window-end 2026-12-20T06:00:00Z \
+  --maintenance-window-recurrence 'FREQ=WEEKLY;BYDAY=SU'
+
+# Remove it again (back to Google-chosen times)
+gcloud container clusters update spice-runner-cluster --zone us-central1-a --project dev-advocacy-380120 \
+  --clear-maintenance-window
+```
+
+### Block upgrades before a talk
+
+Add a maintenance exclusion that stops minor and node-pool upgrades for the talk period (security patches to the control plane may still apply). Times are RFC 3339; the maximum length for this scope depends on the release channel, so check the GKE maintenance docs if it is refused.
+
+```bash
+gcloud container clusters update spice-runner-cluster --zone us-central1-a --project dev-advocacy-380120 \
+  --add-maintenance-exclusion-name talk-2027-01 \
+  --add-maintenance-exclusion-start 2027-01-10T00:00:00Z \
+  --add-maintenance-exclusion-end 2027-01-17T00:00:00Z \
+  --add-maintenance-exclusion-scope no_minor_or_node_upgrades
+
+# List, and remove after the talk
+gcloud container clusters describe spice-runner-cluster --zone us-central1-a --project dev-advocacy-380120 \
+  --format='yaml(maintenancePolicy)'
+gcloud container clusters update spice-runner-cluster --zone us-central1-a --project dev-advocacy-380120 \
+  --remove-maintenance-exclusion talk-2027-01
 ```
 
 ## Related Documentation

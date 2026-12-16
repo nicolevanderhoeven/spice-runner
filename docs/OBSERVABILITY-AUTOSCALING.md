@@ -1,5 +1,7 @@
 # Observability Stack Autoscaling
 
+> **Update**: the Grafana, Loki, Prometheus and Tempo ScaledObjects have been removed. Grafana runs at a fixed 1 replica (its autoscaler only ever reacted to node-upgrade restarts and left an extra node running), and Loki, Prometheus and Tempo are bound to one PVC each, so they could never scale. The sections below describe the previous setup. `kubectl apply` does not prune, so the live ScaledObjects must be deleted explicitly: `kubectl delete scaledobject grafana-keda prometheus-keda loki-keda tempo-keda -n observability`. Then run `kubectl -n observability scale deploy/grafana --replicas=1`, because deleting a ScaledObject leaves the current replica count in place.
+
 ## Overview
 
 The observability stack now includes KEDA-based autoscaling and increased resource limits to handle high load during demos and testing.
@@ -42,15 +44,11 @@ This solves the Grafana slowness issue during load tests by distributing query l
 # Apply the updated observability stack with increased resources
 kubectl apply -f k8s/observability-stack.yaml
 
-# Apply the KEDA ScaledObjects for autoscaling
-kubectl apply -f k8s/keda-scaledobject.yaml
+# Remove any leftover observability ScaledObjects (apply does not prune)
+kubectl delete scaledobject grafana-keda prometheus-keda loki-keda tempo-keda -n observability --ignore-not-found
 
-# Verify Grafana ScaledObject is created
+# Verify none remain
 kubectl get scaledobject -n observability
-
-# Expected output:
-# NAME           SCALETARGETKIND      SCALETARGETNAME   MIN   MAX   TRIGGERS   AUTHENTICATION   READY   ACTIVE   FALLBACK   PAUSED    AGE
-# grafana-keda   apps/v1.Deployment   grafana           1     5     cpu, memory                  True    False    Unknown    Unknown   10s
 ```
 
 ### Monitor Grafana Scaling
@@ -61,9 +59,6 @@ kubectl get pods -n observability -l app=grafana -w
 
 # Check HPA status created by KEDA
 kubectl get hpa -n observability
-
-# View Grafana ScaledObject details
-kubectl describe scaledobject grafana-keda -n observability
 
 # Check Grafana resource usage
 kubectl top pods -n observability -l app=grafana
@@ -160,9 +155,6 @@ up{job="keda-metrics-apiserver"}
 ### Grafana Not Scaling
 
 ```bash
-# Check ScaledObject status
-kubectl describe scaledobject grafana-keda -n observability
-
 # Check KEDA operator logs
 kubectl logs -n keda -l app.kubernetes.io/name=keda-operator -f
 
